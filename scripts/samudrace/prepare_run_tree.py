@@ -60,9 +60,12 @@ def substitutions(args) -> list[tuple[str, str]]:
         # SamudrACE has no native MPAS output: compute ELI for every case from regridded TS.
         (r"(\\?\"eli_grid\\?\":\s*\\?\")native(\\?\")", r"\g<1>regridded\g<2>"),
         # Also score SamudrACE against the E3SM ensemble (nRMSE normalized by EN00's sigma).
-        (r"MODEL_REFERENCE_COMPARISON = None",
-         f'MODEL_REFERENCE_COMPARISON = {{\\"test\\": \\"{CASE_KEY}\\", \\"reference\\": \\"E3SM-FOSIRL\\", '
-         f'\\"sigma_member\\": \\"{args.sigma_member}\\"}}'),
+        (r"MODEL_REFERENCE_COMPARISON = None", lambda _: "MODEL_REFERENCE_COMPARISON = " + json.dumps({
+            "test": CASE_KEY, "reference": "E3SM-FOSIRL",
+            "test_tag": CACHE_TAG, "reference_tag": "JRA55_FOSIRL",
+            "test_label": DISPLAY_NAME, "reference_label": "E3SMv3-FOSIRL",
+            "sigma_member": args.sigma_member,
+        }).replace('"', '\\"')),
         (re.escape(TEAM_DIAG_ROOT), str(args.diag_root)),
         (re.escape(TEAM_RAW_ROOT), str(args.archive_root)),
     ]

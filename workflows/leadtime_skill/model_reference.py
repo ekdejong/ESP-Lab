@@ -129,6 +129,28 @@ def skill_cache_path(diag_root, test_tag, reference_tag, realm, field, init_mont
     return Path(diag_root) / test_tag / "leadtime_acc" / "skill_vs_model" / realm / field / name
 
 
+def find_prepared_anomaly(diag_root, tag, realm, field, init_month, years, *, nlat=None) -> Path | None:
+    """The 1a prepared (skill) anomaly cache of one source, optionally on a grid with ``nlat`` latitudes."""
+    folder = Path(diag_root) / tag / "leadtime_acc" / "prepared_skill" / realm / field
+    y0, y1 = (int(y) for y in years)
+    matches = sorted(folder.glob(f"{tag}_init{int(init_month):02d}_{field}_seasonal_anomaly_y{y0}-{y1}_*_skill_*.nc"))
+    if nlat is not None:
+        keep = []
+        for path in matches:
+            with xr.open_dataset(path) as ds:
+                if ds.sizes.get("lat") == nlat:
+                    keep.append(path)
+        matches = keep
+    return matches[-1] if matches else None
+
+
+def open_anomaly(path) -> xr.DataArray:
+    with xr.open_dataset(path) as ds:
+        da = ds["anomaly"].load()
+        da.attrs.update(ds.attrs)
+    return da
+
+
 def area_weights(da: xr.DataArray) -> xr.DataArray:
     return np.cos(np.deg2rad(da["lat"])).clip(min=0.0)
 
@@ -244,7 +266,86 @@ def plot_map_grid(
     return fig
 
 
+def plot_regional_reference_curves(
+    reference_scores,
+    obs_skill,
+    regions,
+    *,
+    figure_path,
+    title,
+    caption,
+    test_label,
+    reference_label,
+    save_figure,
+    max_leads=7,
+    month_colors=None,
+    min_reference_std=None,
+):
+    """Regional ACC and nRMSE vs lead: test vs reference model, and each vs observations.
+
+    ``reference_scores`` maps init month -> :func:`score_against_reference`
+    output; ``obs_skill`` maps (label, init month) -> an obs-referenced 1a skill
+    dataset (``corr``, ``rmse`` = nRMSE, ``sig_obs``) for ``test_label`` and
+    ``reference_label``. ``regions`` are ``regional_skill.REGIONS`` entries;
+    each is reduced with ``regional_acc.regional_skill_metrics`` (the same
+    weights and masks as the 2a figures). As for the obs-referenced curves,
+    cells whose reference sigma is below ``min_reference_std`` (e.g. sea ice
+    that is never or always present) are left out of the regional nRMSE.
+    """
+    import matplotlib.pyplot as plt
+
+    from workflows.leadtime_skill.regional_acc import regional_skill_metrics
+
+    colors = month_colors or {2: "tab:green", 5: "tab:red", 8: "tab:purple", 11: "tab:blue"}
+    reduced = {}
+    for month, ds in reference_scores.items():
+        sigma = ds["sig_ref_member"] if "sig_ref_member" in ds else ds["sig_ref_em"]
+        keep = np.isfinite(ds["nrmse"]) & (sigma > 0)
+        if min_reference_std:
+            keep = keep & (sigma >= float(min_reference_std))
+        as_skill = xr.Dataset({"corr": ds["corr"], "rmse": ds["nrmse"].where(keep), "sig_obs": sigma})
+        reduced["model", month] = regional_skill_metrics(as_skill, regions)
+    for (label, month), ds in obs_skill.items():
+        reduced[label, month] = regional_skill_metrics(ds, regions)
+
+    names = list(regions)
+    fig, axes = plt.subplots(len(names), 2, figsize=(10.5, 2.3 * len(names) + 1.2), sharex=True, squeeze=False)
+    for row, name in enumerate(names):
+        for col, (metric, ylabel) in enumerate((("corr", "ACC"), ("rmse", "nRMSE"))):
+            ax = axes[row, col]
+            for month in reference_scores:
+                color = colors.get(int(month), "k")
+                for key, style, label in (
+                    (("model", month), "-o", f"{test_label} vs {reference_label}"),
+                    ((test_label, month), "--", f"{test_label} vs obs"),
+                    ((reference_label, month), ":", f"{reference_label} vs obs"),
+                ):
+                    if key not in reduced:
+                        continue
+                    values = reduced[key][metric].sel(region=name)
+                    leads = [int(lead) for lead in values.L.values][:max_leads]
+                    ax.plot([lead - 2 for lead in leads], values.sel(L=leads), style, color=color, ms=3.5,
+                            lw=1.6 if key[0] == "model" else 1.2,
+                            label=f"{MONTH_NAMES[int(month)]}: {label}")
+            ax.axhline(0.0 if metric == "corr" else 1.0, color="0.6", lw=0.6)
+            ax.set_ylim((-0.2, 1.0) if metric == "corr" else (0.0, 1.6))
+            ax.grid(alpha=0.3)
+            if row == 0:
+                ax.set_title(ylabel, fontweight="bold")
+            if col == 0:
+                ax.set_ylabel(f"{regions[name]['label']}\n{ylabel}", fontsize=9)
+            if row == len(names) - 1:
+                ax.set_xlabel("lead (months; seasonal means)")
+    handles, labels = axes[0, 0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc="lower center", ncol=3, fontsize=8, frameon=False)
+    fig.suptitle(title, fontweight="bold", y=0.995)
+    fig.tight_layout(rect=(0, 0.05, 1, 0.98))
+    save_figure(fig, figure_path, mode="", metric="regional_acc_nrmse_model_reference",
+                title=title, caption=caption, dpi=150)
+    return fig
+
+
 __all__ = [
-    "REGIONS", "area_weights", "grid_label", "lead_season_labels", "plot_map_grid", "region_mask",
+    "REGIONS", "area_weights", "find_prepared_anomaly", "grid_label", "open_anomaly", "plot_regional_reference_curves", "lead_season_labels", "plot_map_grid", "region_mask",
     "regional_index_skill", "regional_mean", "score_against_reference", "skill_cache_path",
 ]
