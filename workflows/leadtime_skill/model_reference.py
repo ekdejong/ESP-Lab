@@ -345,7 +345,69 @@ def plot_regional_reference_curves(
     return fig
 
 
+def plot_index_reference_curves(
+    reference_scores,
+    obs_skill=None,
+    *,
+    figure_path,
+    title,
+    caption,
+    test_label,
+    reference_label,
+    save_figure,
+    lead_offset=0,
+    xlabel="lead month",
+    month_colors=None,
+    metric="index_skill_model_reference",
+):
+    """ACC and nRMSE of an index (SST index, ELI, mode PC) vs lead.
+
+    ``reference_scores`` maps init month -> :func:`score_against_reference`
+    output over lead ``L`` only; ``obs_skill`` optionally maps (label, init
+    month) -> a dataset or mapping with ``corr`` and ``rmse`` (nRMSE) over ``L``
+    for each system against observations. Lead ``L`` is shifted by
+    ``lead_offset`` for display (e.g. -2 for seasonal lead coordinates 3, 6, ...).
+    """
+    import matplotlib.pyplot as plt
+
+    colors = month_colors or {2: "tab:green", 5: "tab:red", 8: "tab:purple", 11: "tab:blue"}
+    obs_skill = obs_skill or {}
+    fig, axes = plt.subplots(1, 3, figsize=(15, 4.4))
+    for month, ds in reference_scores.items():
+        color = colors.get(int(month), "k")
+        name = MONTH_NAMES[int(month)]
+        x = ds.L.values + lead_offset
+        axes[0].plot(x, ds["corr"], "-o", color=color, ms=3.5, lw=1.8, label=f"{name}: {test_label} vs {reference_label}")
+        axes[1].plot(x, ds["nrmse"], "-o", color=color, ms=3.5, lw=1.8)
+        axes[2].plot(x, ds["sig_ratio_em"], "-o", color=color, ms=3.5, lw=1.8,
+                     label=f"{name}: ensemble-mean sigma ratio")
+        if "sig_ref_member" in ds:
+            axes[2].plot(x, ds["sig_test_member_mean"] / ds["sig_ref_member"], "--", color=color, lw=1.2,
+                         label=f"{name}: single-member sigma ratio")
+        for label, style in ((test_label, "--"), (reference_label, ":")):
+            obs = obs_skill.get((label, month))
+            if obs is None:
+                continue
+            ox = np.asarray(obs["corr"].L.values) + lead_offset
+            axes[0].plot(ox, obs["corr"], style, color=color, lw=1.2, label=f"{name}: {label} vs obs")
+            if "rmse" in obs:
+                axes[1].plot(ox, obs["rmse"], style, color=color, lw=1.2)
+    for ax, ylabel, ref, ylim in ((axes[0], "ACC", 0.0, (-0.2, 1.0)), (axes[1], "nRMSE", 1.0, (0.0, 1.6)),
+                                  (axes[2], f"sigma ratio ({test_label} / {reference_label})", 1.0, (0.0, 2.0))):
+        ax.axhline(ref, color="0.6", lw=0.6)
+        ax.set_ylim(*ylim)
+        ax.set_ylabel(ylabel)
+        ax.set_xlabel(xlabel)
+        ax.grid(alpha=0.3)
+    axes[0].legend(fontsize=7, loc="lower left")
+    axes[2].legend(fontsize=7, loc="upper right")
+    fig.suptitle(title, fontweight="bold")
+    fig.tight_layout()
+    save_figure(fig, figure_path, mode="", metric=metric, title=title, caption=caption, dpi=150)
+    return fig
+
+
 __all__ = [
-    "REGIONS", "area_weights", "find_prepared_anomaly", "grid_label", "open_anomaly", "plot_regional_reference_curves", "lead_season_labels", "plot_map_grid", "region_mask",
+    "REGIONS", "area_weights", "find_prepared_anomaly", "plot_index_reference_curves", "grid_label", "open_anomaly", "plot_regional_reference_curves", "lead_season_labels", "plot_map_grid", "region_mask",
     "regional_index_skill", "regional_mean", "score_against_reference", "skill_cache_path",
 ]
