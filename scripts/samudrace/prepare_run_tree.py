@@ -57,6 +57,12 @@ def substitutions(args) -> list[tuple[str, str]]:
         # SamudrACE has May/Nov starts only (the Reanalysis case also has Feb/Aug).
         (r"(\\?\"" + re.escape(CASE_KEY) + r"\\?\":\s*)\{2: range\(1980, 2016, 5\), 5: None, 8: range\(1980, 2016, 5\), 11: None\}",
          r"\g<1>{5: None, 11: None}"),
+        # SamudrACE has no native MPAS output: compute ELI for every case from regridded TS.
+        (r"(\\?\"eli_grid\\?\":\s*\\?\")native(\\?\")", r"\g<1>regridded\g<2>"),
+        # Also score SamudrACE against the E3SM ensemble (nRMSE normalized by EN00's sigma).
+        (r"MODEL_REFERENCE_COMPARISON = None",
+         f'MODEL_REFERENCE_COMPARISON = {{\\"test\\": \\"{CASE_KEY}\\", \\"reference\\": \\"E3SM-FOSIRL\\", '
+         f'\\"sigma_member\\": \\"{args.sigma_member}\\"}}'),
         (re.escape(TEAM_DIAG_ROOT), str(args.diag_root)),
         (re.escape(TEAM_RAW_ROOT), str(args.archive_root)),
     ]
@@ -91,6 +97,8 @@ def main(argv=None):
     parser.add_argument("--case-prefix", default="SamudrACE_A-B4e3-S")
     parser.add_argument("--common-grid", choices=("e3sm", "samudrace"), default="e3sm")
     parser.add_argument("--analysis-grid", type=float, default=5.0)
+    parser.add_argument("--sigma-member", default="EN00",
+                        help="E3SM member whose sigma normalizes nRMSE against E3SM")
     args = parser.parse_args(argv)
 
     out = args.out.resolve()
