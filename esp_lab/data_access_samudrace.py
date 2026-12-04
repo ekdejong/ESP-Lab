@@ -414,14 +414,16 @@ def convert_start(
     overwrite: bool = False,
     n_members: int = 10,
     members: Optional[Sequence[int]] = None,
+    fill_missing: bool = True,
 ) -> List[Path]:
     """Write every member of one SamudrACE start in the E3SM archive layout.
 
     ``members`` gives the E3SM member number of each SamudrACE sample (default:
     :func:`start_members`, else ``0..n-1``). Members ``0..n_members-1`` without
     a sample are written as missing values, so every start has the same
-    members. Fields whose ``n_members`` files all exist are skipped unless
-    ``overwrite``.
+    members; with ``fill_missing=False`` they are left alone instead (to add
+    members from a separate run). Fields whose files all exist are skipped
+    unless ``overwrite``.
     """
     if grid not in COMMON_GRIDS:
         raise ValueError(f"grid must be one of {COMMON_GRIDS}, got {grid!r}")
@@ -436,8 +438,9 @@ def convert_start(
             by_component.setdefault(component, set()).add(var)
     written = []
     todo = []
+    targets = range(n_members) if fill_missing or members is None else [int(m) for m in members]
     for spec in specs:
-        paths = [archive_file(out_root, case_prefix, year, month, m, spec.realm, grid, spec.name) for m in range(n_members)]
+        paths = [archive_file(out_root, case_prefix, year, month, m, spec.realm, grid, spec.name) for m in targets]
         if overwrite or not all(p.is_file() for p in paths):
             todo.append(spec)
     if not todo:
@@ -478,6 +481,8 @@ def convert_start(
             if member in members:
                 member_values = values.isel(sample=members.index(member))
                 member_attrs = dict(attrs, samudrace_sample=members.index(member))
+            elif not fill_missing:
+                continue
             else:
                 member_values = xr.full_like(values.isel(sample=0), np.nan)
                 member_attrs = dict(attrs, samudrace_sample="missing")

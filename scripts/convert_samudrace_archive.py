@@ -13,6 +13,10 @@ builds such a directory so that SamudrACE is just one more case:
     remapped onto it. Notebooks must then use ``grid="180x360_gaussian"``; the
     stored OHC700 is already in J m-2 on this grid.
 
+Members from a separate run of one start (e.g. EN01-EN03 of 2011-05) are added
+without touching the others with ``--source-root <run root> --starts 201105
+--members 1 2 3 --overwrite --skip-e3sm``.
+
 Example (one CPU node)::
 
     python scripts/convert_samudrace_archive.py \\
@@ -50,6 +54,7 @@ def _convert_one(args, year, month):
     paths = sa.convert_start(
         args.source_root, args.out_root, args.case_prefix, year, month,
         grid=args.common_grid, fields=args.fields, phis=phis, overwrite=args.overwrite,
+        members=args.members, fill_missing=args.members is None,
     )
     return f"SamudrACE {year}{month:02d}: {len(paths)} files"
 
@@ -95,6 +100,10 @@ def main(argv=None):
     parser.add_argument("--e3sm-root", default=str(env_paths.raw_model_root()))
     parser.add_argument("--e3sm-prefix", default=DEFAULT_E3SM_PREFIX)
     parser.add_argument("--starts", nargs="*", help="YYYYMM starts (default: all available)")
+    parser.add_argument(
+        "--members", type=int, nargs="+",
+        help="E3SM member of each sample (default: from the IC file); with this, other members are left as they are",
+    )
     parser.add_argument("--skip-e3sm", action="store_true", help="do not link/regrid the E3SM case")
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--overwrite", action="store_true")

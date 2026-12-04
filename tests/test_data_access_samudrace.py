@@ -119,3 +119,16 @@ def test_convert_start_fills_members_without_a_sample(tmp_path):
     ).load()
     assert ds.TREFHT.isel(M=[0, 1]).isnull().all()
     np.testing.assert_allclose(ds.TREFHT.isel(M=2), 280.0)
+
+
+def test_convert_start_adds_members_without_touching_others(tmp_path):
+    src, extra, out = tmp_path / "src", tmp_path / "extra", tmp_path / "archive"
+    _fake_start(src, 2011, 5, n_samples=1)
+    sa.convert_start(src, out, "SamudrACE_test", 2011, 5, fields=["TREFHT"], n_members=3, members=[0])
+    _fake_start(extra, 2011, 5, n_samples=2)
+    sa.convert_start(extra, out, "SamudrACE_test", 2011, 5, fields=["TREFHT"], n_members=3,
+                     members=[1, 2], fill_missing=False, overwrite=True)
+    ds = data_access_e3sm.get_monthly_data(
+        str(out), "SamudrACE_test", ["EN00", "EN01", "EN02"], ["2011050100"], "TREFHT", 24,
+    ).load()
+    np.testing.assert_allclose(ds.TREFHT, 280.0)
