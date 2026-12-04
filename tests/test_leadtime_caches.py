@@ -465,3 +465,19 @@ def test_acc_superiority_fraction_ignores_missing_pairs():
     result = acc_superiority_fraction(smyle, e3sm)
 
     np.testing.assert_allclose(result, [0.5, 1.0])
+
+
+def test_trusted_cache_sources_skip_only_source_identity(monkeypatch):
+    from esp_lab.leadtime_prepared_cache import validate_cache_attrs
+
+    cached = xr.Dataset(attrs={"source": "JRA55_FOSIRL", "source_data_identity": "a", "lead_count": 7})
+    expected = {"source_data_identity": "b", "lead_count": 7}
+    monkeypatch.delenv("ESP_LAB_TRUST_CACHE_SOURCES", raising=False)
+    with pytest.raises(ValueError, match="source_data_identity"):
+        validate_cache_attrs(cached, expected)
+    monkeypatch.setenv("ESP_LAB_TRUST_CACHE_SOURCES", "CESM-SMYLE, JRA55_FOSIRL")
+    validate_cache_attrs(cached, expected)
+    with pytest.raises(ValueError, match="lead_count"):
+        validate_cache_attrs(cached, {**expected, "lead_count": 8})
+    with pytest.raises(ValueError, match="source_data_identity"):
+        validate_cache_attrs(cached.assign_attrs(source="SamudrACE"), expected)

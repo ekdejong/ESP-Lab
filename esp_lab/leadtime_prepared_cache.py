@@ -217,6 +217,22 @@ def build_prepared_skill_dataset(
     return dataset
 
 
+TRUSTED_CACHE_SOURCES_ENV = "ESP_LAB_TRUST_CACHE_SOURCES"
+
+
+def trusted_cache_sources() -> set[str]:
+    """Sources whose caches may be reused despite a different source identity.
+
+    ``ESP_LAB_TRUST_CACHE_SOURCES`` lists cache ``source`` attributes (comma
+    separated). The source identity fingerprints the archive path, so caches
+    built by another account from the same files can never match it; this
+    opt-in skips only that attribute. Every other provenance attribute is
+    still checked.
+    """
+    value = os.environ.get(TRUSTED_CACHE_SOURCES_ENV, "")
+    return {name.strip() for name in value.split(",") if name.strip()}
+
+
 def validate_cache_attrs(
     dataset: xr.Dataset,
     expected_attrs: Mapping[str, str | int],
@@ -230,10 +246,12 @@ def validate_cache_attrs(
     missing_attrs = set(expected_attrs) - set(dataset.attrs)
     if missing_attrs:
         raise ValueError(f"Cache is missing attributes: {sorted(missing_attrs)}")
+    trusted = dataset.attrs.get("source") in trusted_cache_sources()
     mismatches = {
         key: (dataset.attrs.get(key), value)
         for key, value in expected_attrs.items()
         if dataset.attrs.get(key) != value
+        and not (trusted and key == "source_data_identity")
     }
     if mismatches:
         details = ", ".join(
@@ -369,6 +387,7 @@ __all__ = [
     "open_prepared_skill_dataset",
     "prepared_skill_cache_status",
     "prepared_skill_path",
+    "trusted_cache_sources",
     "validate_cache_attrs",
     "validate_prepared_skill_dataset",
     "write_prepared_skill_dataset",
