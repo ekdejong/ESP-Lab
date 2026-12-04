@@ -108,3 +108,14 @@ def test_convert_start_is_readable_by_e3sm_loader(tmp_path):
         np.testing.assert_allclose(np.nanmax(ds[field].values), value, rtol=1e-6)
     sst = ds[field].isel(Y=0, L=0, M=0)
     assert sst.isel(lat=0).isnull().all() and sst.isel(lat=-1).notnull().all()
+
+
+def test_convert_start_fills_members_without_a_sample(tmp_path):
+    src, out = tmp_path / "src", tmp_path / "archive"
+    _fake_start(src, 2011, 5, n_samples=1)
+    sa.convert_start(src, out, "SamudrACE_test", 2011, 5, fields=["TREFHT"], n_members=3, members=[2])
+    ds = data_access_e3sm.get_monthly_data(
+        str(out), "SamudrACE_test", ["EN00", "EN01", "EN02"], ["2011050100"], "TREFHT", 24,
+    ).load()
+    assert ds.TREFHT.isel(M=[0, 1]).isnull().all()
+    np.testing.assert_allclose(ds.TREFHT.isel(M=2), 280.0)

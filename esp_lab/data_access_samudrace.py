@@ -305,6 +305,29 @@ def available_starts(source_root) -> List[Tuple[int, int]]:
     return starts
 
 
+def start_members(source_root, year: int, month: int) -> List[int]:
+    """E3SM member number of each SamudrACE sample, from the start's ocean IC file.
+
+    Sample ``i`` starts from the IC file's ``members`` entry ``i`` (e.g.
+    ``"EN00 EN04 ..."``). Falls back to ``0..n-1`` when the attribute is absent.
+    """
+    import yaml
+
+    run_dir = Path(source_root) / start_tag(year, month)
+    with open(run_dir / "config.yaml") as f:
+        config = yaml.safe_load(f)
+    ic_path = config["initial_condition"]["ocean"]["path"]
+    with xr.open_dataset(ic_path) as ic:
+        labels = ic.attrs.get("members")
+        n = ic.sizes["sample"]
+    if not labels:
+        return list(range(n))
+    members = [int(label.removeprefix("EN")) for label in labels.split()]
+    if len(members) != n:
+        raise ValueError(f"{ic_path}: {n} samples but members={labels!r}")
+    return members
+
+
 def archive_file(out_root, case_prefix, year, month, member, realm, grid, field) -> Path:
     start = start_tag(year, month)
     end_index = int(year) * 12 + int(month) - 1 + NLEAD - 1
@@ -390,10 +413,15 @@ def convert_start(
     phis: Optional[xr.DataArray] = None,
     overwrite: bool = False,
     n_members: int = 10,
+    members: Optional[Sequence[int]] = None,
 ) -> List[Path]:
     """Write every member of one SamudrACE start in the E3SM archive layout.
 
-    Fields whose ``n_members`` files all exist are skipped unless ``overwrite``.
+    ``members`` gives the E3SM member number of each SamudrACE sample (default:
+    :func:`start_members`, else ``0..n-1``). Members ``0..n_members-1`` without
+    a sample are written as missing values, so every start has the same
+    members. Fields whose ``n_members`` files all exist are skipped unless
+    ``overwrite``.
     """
     if grid not in COMMON_GRIDS:
         raise ValueError(f"grid must be one of {COMMON_GRIDS}, got {grid!r}")
@@ -437,11 +465,23 @@ def convert_start(
         else:
             units = spec.units
         attrs = {"units": units, "long_name": spec.long_name, "samudrace_inputs": ",".join(v for _, v in spec.inputs)}
-        if values.sizes["sample"] != n_members:
-            raise ValueError(f"Expected {n_members} samples, got {values.sizes['sample']}")
+        if members is None:
+            try:
+                members = start_members(source_root, year, month)
+            except FileNotFoundError:
+                members = list(range(values.sizes["sample"]))
+        members = [int(m) for m in members]
+        if len(members) != values.sizes["sample"] or len(set(members)) != len(members) or max(members) >= n_members:
+            raise ValueError(f"members {members} do not match {values.sizes['sample']} samples / {n_members} members")
         for member in range(n_members):
             path = archive_file(out_root, case_prefix, year, month, member, spec.realm, grid, spec.name)
-            write_field(values.isel(sample=member), path, spec.name, grid, year, month, attrs)
+            if member in members:
+                member_values = values.isel(sample=members.index(member))
+                member_attrs = dict(attrs, samudrace_sample=members.index(member))
+            else:
+                member_values = xr.full_like(values.isel(sample=0), np.nan)
+                member_attrs = dict(attrs, samudrace_sample="missing")
+            write_field(member_values, path, spec.name, grid, year, month, member_attrs)
             written.append(path)
     return written
 
@@ -479,7 +519,7 @@ def regrid_e3sm_file(src: Path, dst: Path, field: str) -> None:
 
 __all__ = [
     "COMMON_GRIDS", "GRID_DIRNAME", "FIELDS", "DEFAULT_FIELDS", "OCEAN_INTERFACES",
-    "available_starts", "archive_file", "conservative_lat_weights", "convert_start",
+    "available_starts", "archive_file", "start_members", "conservative_lat_weights", "convert_start",
     "encode_mpas_ohc", "gaussian_latitudes", "grid_coordinates", "load_phis",
     "ocean_heat_content", "regrid_e3sm_file", "regular_latitudes", "remap_lat",
     "sea_level_pressure",
