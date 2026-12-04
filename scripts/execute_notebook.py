@@ -57,6 +57,10 @@ def main(argv=None) -> int:
     parser.add_argument("--set", dest="overrides", action="append", default=[], metavar="NAME=VALUE")
     parser.add_argument("--output", type=Path, required=True, help="Executed notebook to write")
     parser.add_argument("--timeout", type=int, default=7200, help="Per-cell timeout in seconds")
+    parser.add_argument(
+        "--startup-timeout", type=int, default=900,
+        help="Kernel start-up timeout in seconds (busy shared file systems can take minutes)",
+    )
     parser.add_argument("--kernel", default="python3")
     args = parser.parse_args(argv)
 
@@ -72,7 +76,9 @@ def main(argv=None) -> int:
     notebook = nbformat.read(args.notebook, as_version=4)
     apply_overrides(notebook, overrides)
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    executor = ExecutePreprocessor(timeout=args.timeout, kernel_name=args.kernel)
+    executor = ExecutePreprocessor(
+        timeout=args.timeout, startup_timeout=args.startup_timeout, kernel_name=args.kernel
+    )
     try:
         executor.preprocess(notebook, {"metadata": {"path": str(args.notebook.resolve().parent)}})
     finally:
