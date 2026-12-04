@@ -54,6 +54,9 @@ def substitutions(args) -> list[tuple[str, str]]:
         (r"E3SM-(?:Reanalysis|BruteForce)", CASE_KEY),
         (r"(\\?[\"'])(?:Reanalysis|BruteForce)(\\?[\"'])", rf"\g<1>{CACHE_TAG}\g<2>"),
         (r"(_CONTROL\s*=\s*\\?[\"'])" + re.escape(CASE_KEY), r"\g<1>E3SM-FOSIRL"),
+        # SamudrACE has May/Nov starts only (the Reanalysis case also has Feb/Aug).
+        (r"(\\?\"" + re.escape(CASE_KEY) + r"\\?\":\s*)\{2: range\(1980, 2016, 5\), 5: None, 8: range\(1980, 2016, 5\), 11: None\}",
+         r"\g<1>{5: None, 11: None}"),
         (re.escape(TEAM_DIAG_ROOT), str(args.diag_root)),
         (re.escape(TEAM_RAW_ROOT), str(args.archive_root)),
     ]
