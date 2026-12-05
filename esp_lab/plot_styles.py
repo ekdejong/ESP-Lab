@@ -15,7 +15,12 @@ FORECAST_SYSTEM_STYLES: dict[str, dict[str, str]] = {
     "NMME": {"color": "tab:red", "linestyle": "--", "marker": "o"},
     "E3SMv3-4DEnVarOcn": {"color": "tab:purple", "linestyle": "-", "marker": "o"},
     "E3SMv3-4DEnVarLnd": {"color": "tab:green", "linestyle": "-", "marker": "o"},
+    "SamudrACE": {"color": "tab:cyan", "linestyle": "-", "marker": "D"},
 }
+# Scores of one system with another system's members as the truth, and a
+# system's perfect-model (leave-one-member-out) scores.
+MODEL_REFERENCE_STYLE = {"color": "tab:cyan", "linestyle": "-.", "marker": "^"}
+PERFECT_MODEL_STYLE = {"color": "0.35", "linestyle": ":", "marker": "x"}
 
 # Legend order used by the skill figures: E3SM systems, then the benchmarks.
 FORECAST_SYSTEM_ORDER = tuple(FORECAST_SYSTEM_STYLES)
@@ -25,10 +30,17 @@ def system_style(label: str) -> dict[str, str]:
     """Style for ``label``; unknown systems get a grey solid line.
 
     Any other CESM-SMYLE member-subset label (e.g. "CESM-SMYLE (8 mem)") takes the
-    "CESM-SMYLE (10 mem)" style.
+    "CESM-SMYLE (10 mem)" style; "<A> vs <B> ..." (scored against another system)
+    and "<A> perfect model" labels take the model-reference and perfect-model styles.
     """
     if label not in FORECAST_SYSTEM_STYLES and label.startswith("CESM-SMYLE ("):
         label = "CESM-SMYLE (10 mem)"
+    if label not in FORECAST_SYSTEM_STYLES and label.endswith(" perfect model"):
+        return dict(PERFECT_MODEL_STYLE)
+    if label not in FORECAST_SYSTEM_STYLES and label.startswith("Observ"):
+        return {"color": "black", "linestyle": "--", "marker": "*"}
+    if label not in FORECAST_SYSTEM_STYLES and " vs " in label:
+        return dict(MODEL_REFERENCE_STYLE)
     return dict(FORECAST_SYSTEM_STYLES.get(label, {"color": "tab:gray", "linestyle": "-", "marker": "o"}))
 
 

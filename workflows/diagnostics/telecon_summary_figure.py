@@ -51,6 +51,7 @@ def plot_fidelity_summary(
     display_names: Mapping[str, str],
     init_months: Sequence[int],
     initialization_years: tuple[int, int] | None = None,
+    title_suffix: str = "",
 ):
     """Draw the summary for one field and return the figure.
 
@@ -64,7 +65,7 @@ def plot_fidelity_summary(
              if np.isfinite(data["pattern_correlation"].sel(L=lead)).any()]
     systems = [s for s in systems if s in set(data.system.values.astype(str))]
     nrow, ncol = len(init_months), len(SUMMARY_METRICS)
-    title = f"{index_display}–{variable} Teleconnection Fidelity"
+    title = f"{index_display}–{variable} Teleconnection Fidelity{title_suffix}"
     if initialization_years:
         title += f"\nForecasts started {initialization_years[0]}–{initialization_years[1]}"
     top = STYLE["top_inches"] + 0.25 * title.count("\n")
@@ -211,6 +212,8 @@ def plot_taylor_diagram(
     display_names: Mapping[str, str],
     init_months: Sequence[int],
     initialization_years: tuple[int, int] | None = None,
+    title_suffix: str = "",
+    reference_label: str = "Observed",
 ):
     """Taylor diagram of the teleconnection pattern, one panel per start month.
 
@@ -228,7 +231,7 @@ def plot_taylor_diagram(
     theta_max, r_max, corr_ticks = _taylor_extent(
         selected["pattern_correlation"].values, selected["amplitude_ratio"].values)
 
-    title = f"{index_display}–{variable} Teleconnection Fidelity (Taylor diagram)"
+    title = f"{index_display}–{variable} Teleconnection Fidelity (Taylor diagram){title_suffix}"
     if initialization_years:
         title += f"\nForecasts started {initialization_years[0]}–{initialization_years[1]}"
     ncol = len(init_months)
@@ -258,7 +261,7 @@ def plot_taylor_diagram(
         ax.clabel(contours, inline=True, fontsize=fontz * 0.65, fmt="%g", colors="0.5")
         ax.plot(thetas, np.ones_like(thetas), color="0.4", linestyle="--", linewidth=0.9)
         ax.plot(0, 1.0, marker="*", markersize=15, color="gold", markeredgecolor="black",
-                markeredgewidth=0.9, linestyle="none", zorder=6, clip_on=False, label="Observed")
+                markeredgewidth=0.9, linestyle="none", zorder=6, clip_on=False, label=reference_label)
 
         lead_labels = []
         for system in systems:

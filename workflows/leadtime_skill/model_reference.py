@@ -119,6 +119,174 @@ def grid_label(da: xr.DataArray) -> str:
     return f"{abs(float(da.lat[1] - da.lat[0])):g}x{abs(float(da.lon[1] - da.lon[0])):g}deg"
 
 
+def probabilistic_scores_against_members(
+    forecast: xr.DataArray,
+    reference: xr.DataArray,
+    *,
+    detrend: bool = True,
+    min_years: int = 10,
+    leave_one_out: bool = False,
+) -> xr.Dataset:
+    """Per-year probabilistic scores of an ensemble with each reference member as the truth.
+
+    A probabilistic score needs a single verifying realization, so the
+    ``forecast`` ensemble (Y, L, M, lat, lon) is scored against every member of
+    ``reference`` in turn with :func:`esp_lab.probabilistic_skill.compute_probabilistic_scores`
+    (leave-one-year-out terciles, fair RPS/CRPS). The truths are stacked along
+    ``esp_lab.probabilistic_skill.SUBSET_DIM``, so ``pooled_scores`` and
+    ``score_maps`` pool the cases over truths (and average ROC areas).
+
+    ``leave_one_out=True`` is the reference system's perfect-model skill: each
+    reference member is predicted by the other reference members (``forecast``
+    is ignored). Start labels are matched on the start year.
+    """
+    from esp_lab import probabilistic_skill as ps
+
+    reference = reference.assign_coords(Y=_start_years(reference["Y"].values))
+    if not leave_one_out:
+        forecast = forecast.assign_coords(Y=_start_years(forecast["Y"].values))
+        forecast, reference = xr.align(forecast, reference, join="inner", exclude=["M"])
+    years = np.asarray(reference["Y"].values, dtype=int)
+    per_truth = []
+    for member in reference["M"].values:
+        truth = reference.sel(M=member, drop=True)
+        ens = reference.drop_sel(M=member) if leave_one_out else forecast
+        ens = ens.transpose(*ps.FORECAST_DIMS)
+        truth = truth.transpose(*ps.OBSERVATION_DIMS)
+        if detrend:
+            fa, oa = ps.detrend_ensemble(ens, truth, x=years)
+        else:
+            common = ens.mean("M", skipna=True).notnull() & truth.notnull()
+            fa, oa = ens.where(common), truth.where(common)
+        per_truth.append(ps.compute_probabilistic_scores(fa, oa, min_years=min_years))
+    scores = xr.concat(per_truth, dim=ps.SUBSET_DIM, data_vars="all", coords="minimal", compat="override")
+    scores = scores.assign_coords({ps.SUBSET_DIM: [str(m) for m in reference["M"].values]})
+    scores.attrs.update(
+        verification="each reference member in turn" + (" (leave-one-out perfect model)" if leave_one_out else ""),
+        detrend=int(detrend), min_years=int(min_years),
+    )
+    return scores
+
+
+def teleconnection_fidelity_against_reference(
+    metrics_ds: xr.Dataset,
+    test: str,
+    reference: str,
+    *,
+    analysis: dict | None = None,
+    observed_name: str = "observed",
+) -> xr.Dataset:
+    """Teleconnection pattern fidelity with a model's correlation map as the reference.
+
+    ``metrics_ds`` is a 3b/4c/5b teleconnection dataset (``model_correlation``,
+    ``model_pvalue``, ``observed_correlation`` ... on (variable, system,
+    init_month, L, lat, lon)). The test system's map and the observed map are
+    each scored against the ``reference`` system's map with
+    ``sst_teleconnections.weighted_spatial_metrics``; the result has systems
+    ``test`` and ``observed_name`` and can be passed to the summary and Taylor
+    figures. ``analysis`` holds the notebook's ``CONFIG["analysis"]`` options.
+    """
+    from workflows.diagnostics.sst_teleconnections import weighted_spatial_metrics
+
+    analysis = dict(analysis or {})
+    options = dict(
+        latitude_bounds=tuple(analysis.get("latitude_bounds", (-80.0, 80.0))),
+        area_weighted=analysis.get("area_weighted", True),
+        sign_agreement_threshold=analysis.get("sign_agreement_threshold", 0.0),
+        alpha=analysis.get("alpha", 0.10),
+    )
+    ref = metrics_ds.sel(system=reference)
+    candidates = {
+        test: (metrics_ds["model_correlation"].sel(system=test), metrics_ds["model_pvalue"].sel(system=test)),
+        observed_name: (ref["observed_correlation"], ref["observed_pvalue"]),
+    }
+    parts = []
+    for name, (corr, pval) in candidates.items():
+        metrics = weighted_spatial_metrics(corr, ref["model_correlation"], pval, ref["model_pvalue"], **options)
+        parts.append(metrics.expand_dims(system=[name]))
+    out = xr.concat(parts, dim="system")
+    out.attrs.update(reference_system=reference, statistics="pattern fidelity against the reference system's map")
+    return out
+
+
+def shock_indices_against_reference(test: xr.Dataset, reference: xr.Dataset) -> xr.Dataset:
+    """Initial-shock monthly indices with a reference model in place of the observations.
+
+    ``test`` and ``reference`` are per-case outputs of
+    :func:`esp_lab.diagnostics.initial_shock.compute_initial_shock_index` (6a
+    caches: global-mean ``monthly_model_index`` and ``monthly_first_member_index``
+    on (Y, lead_month)). The reference's ensemble-mean index takes the place of
+    the observed index, and the standardizing sigma for each calendar month is
+    the interannual sigma of the reference's *first member* (a single
+    realization, e.g. E3SM EN00) at the leads verifying that month. The result
+    can be passed to ``initial_shock_error.compute_initial_shock_error_index``.
+    """
+    test, reference = xr.align(test, reference, join="inner", exclude=["month_phase", "block", "season", "lead_year"])
+    member = reference["monthly_first_member_index"]
+    lead_sigma = member.std("Y", ddof=1)
+    month_sigma = lead_sigma.groupby(reference["calendar_month"]).mean().rename(calendar_month="month_phase")
+    month_sigma = month_sigma.reindex(month_phase=np.arange(1, 13))
+    sigma = month_sigma.sel(month_phase=reference["calendar_month"]).drop_vars("month_phase")
+    out = xr.Dataset(
+        {
+            "monthly_model_index": test["monthly_model_index"],
+            "monthly_first_member_index": test["monthly_first_member_index"],
+            "monthly_observation_index": reference["monthly_model_index"],
+            "monthly_observation_climatology_std": month_sigma,
+            "monthly_standardized_error": (test["monthly_model_index"] - reference["monthly_model_index"]) / sigma,
+            "monthly_first_member_standardized_error":
+                (test["monthly_first_member_index"] - reference["monthly_model_index"]) / sigma,
+        },
+        coords={name: test[name] for name in ("calendar_month",) if name in test.coords},
+    )
+    out.attrs.update(reference="model ensemble-mean index",
+                     sigma="interannual sigma of the reference's first member, per calendar month")
+    return out
+
+
+def plot_shock_drift_against_reference(
+    curves_by_month,
+    *,
+    figure_path,
+    title,
+    caption,
+    save_figure=None,
+    month_names=None,
+    ylabel="standardized difference",
+):
+    """Mean (and 10-90% range over starts) of standardized index differences by lead month.
+
+    ``curves_by_month`` maps init month -> {label: DataArray (Y, lead_month)}.
+    """
+    import matplotlib.pyplot as plt
+
+    from esp_lab.plot_styles import system_style
+
+    months = list(curves_by_month)
+    fig, axes = plt.subplots(1, len(months), figsize=(6.5 * len(months), 4.4), squeeze=False, sharey=True)
+    for ax, month in zip(axes[0], months):
+        for label, values in curves_by_month[month].items():
+            style = system_style(label)
+            x = values["lead_month"].values
+            ax.fill_between(x, values.quantile(0.1, "Y"), values.quantile(0.9, "Y"), color=style["color"], alpha=0.12)
+            ax.plot(x, values.mean("Y"), color=style["color"], linestyle=style["linestyle"],
+                    marker=style["marker"], ms=3.5, lw=1.6, label=label)
+        ax.axhline(0, color="0.5", lw=0.8)
+        ax.set_title((month_names or {}).get(month, MONTH_NAMES[int(month)]) + " initialization", fontweight="bold")
+        ax.set_xlabel("lead month")
+        ax.grid(alpha=0.3)
+    axes[0, 0].set_ylabel(ylabel)
+    axes[0, 0].legend(fontsize=8)
+    fig.suptitle(title, fontweight="bold")
+    fig.tight_layout()
+    if save_figure is not None:
+        save_figure(fig, figure_path, mode="", metric="shock_drift_model_reference", title=title,
+                    caption=caption, dpi=200)
+    else:
+        fig.savefig(figure_path, dpi=200, bbox_inches="tight")
+    return fig
+
+
 def skill_cache_path(diag_root, test_tag, reference_tag, realm, field, init_month, *, years, climatology,
                      detrend=True, grid_token="") -> Path:
     """Fixed-name cache next to the test source's obs-referenced skill."""
@@ -408,6 +576,6 @@ def plot_index_reference_curves(
 
 
 __all__ = [
-    "REGIONS", "area_weights", "find_prepared_anomaly", "plot_index_reference_curves", "grid_label", "open_anomaly", "plot_regional_reference_curves", "lead_season_labels", "plot_map_grid", "region_mask",
+    "REGIONS", "area_weights", "plot_shock_drift_against_reference", "shock_indices_against_reference", "teleconnection_fidelity_against_reference", "probabilistic_scores_against_members", "find_prepared_anomaly", "plot_index_reference_curves", "grid_label", "open_anomaly", "plot_regional_reference_curves", "lead_season_labels", "plot_map_grid", "region_mask",
     "regional_index_skill", "regional_mean", "score_against_reference", "skill_cache_path",
 ]
