@@ -433,3 +433,23 @@ def test_probabilistic_skill_figures_get_their_own_section_and_ordered_buttons()
     ranks = {e["btn_type"]: e["btn_rank"] for e in entries if e["group"] == "LEAD_PROB"}
     assert ranks["RPSS Map"] < ranks["Spread/RMSE Map"] < ranks["RPSS (CONUS)"] < ranks["RPSS Case Difference"]
     assert ranks["RPSS Case Difference"] < ranks["Reliability"] < ranks["Paired Difference"]
+
+
+def test_model_referenced_figures_sit_beside_their_observation_referenced_buttons():
+    cases = [
+        ("fig_atm_acc_ts_acc_ref_jra55_fosirl.png", "LEAD_ACC", "TS", "ACC Skill Map · vs E3SM"),
+        ("fig_atm_rmse_ts_rmse_nrmse_ref_jra55_fosirl.png", "LEAD_RMSE", "TS", "nRMSE Skill Map · vs E3SM"),
+        ("fig_ocn_prob_sst_rpss_ref_jra55_fosirl.png", "LEAD_PROB", "SST", "RPSS Map · vs E3SM"),
+        ("fig_regional_prob_ocn_sst_global_ocean_ref_jra55_fosirl.png", "REGIONAL_SKILL",
+         "Ocean · SST · Probabilistic", "Global Ocean · vs E3SM"),
+        ("fig_regional_acc_nrmse_atm_ts_ref_jra55_fosirl.png", "REGIONAL_SKILL", "Atmosphere · TS",
+         "All Regions · vs E3SM"),
+        ("fig_mov_pdo_skill_ref_jra55_fosirl.png", "MOV", "PDO", "Skill vs Lead · vs E3SM"),
+    ]
+    for name, group, shortname, button in cases:
+        entry = annotate_figure_entry({"file": name})
+        assert (entry["group"], entry["shortname"], entry["btn_type"]) == (group, shortname, button), name
+    obs = annotate_figure_entry({"file": "fig_ocn_prob_sst_rpss.png"})["btn_rank"]
+    ref = annotate_figure_entry({"file": "fig_ocn_prob_sst_rpss_ref_jra55_fosirl.png"})["btn_rank"]
+    crpss = annotate_figure_entry({"file": "fig_ocn_prob_sst_crpss.png"})["btn_rank"]
+    assert obs < ref < crpss

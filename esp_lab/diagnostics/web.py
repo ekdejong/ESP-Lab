@@ -24,6 +24,8 @@ LEAD_RMSE_BUTTON_RULES = {
     "1b": (
         (r"case_diff", "Case Difference"),
         (r"diff", "nRMSE Difference"),
+        (r"_nrmse$", "nRMSE Skill Map"),
+        (r"_sigma_ratio$", "Signal Ratio"),
         (r"conus", "RMSE Skill Map (CONUS)"),
         (r"global|_rmse$", "RMSE Skill Map (Global)"),
     ),
@@ -38,6 +40,8 @@ LEAD_RMSE_BUTTON_ORDER = (
     "RMSE Skill Map (CONUS)",
     "nRMSE Difference",
     "Case Difference",
+    "nRMSE Skill Map",
+    "Signal Ratio",
     "Total RMSE (Global)",
     "Total RMSE (CONUS)",
     "RMSE Difference",
@@ -64,6 +68,8 @@ LEAD_PROB_BUTTON_ORDER = (
     "Rank Histogram", "Reliability", "Paired Difference",
 )
 REGIONAL_STEM = re.compile(r"regional_(?:acc_(?:nrmse_)?|(prob)_)(atm|land|lnd|ocn|ice)_([^_]+)_(.+)$")
+# One figure covering every region of a field: ``fig_regional_acc_nrmse_{realm}_{field}``.
+REGIONAL_ALL_STEM = re.compile(r"regional_acc_nrmse_(atm|land|lnd|ocn|ice)_([^_]+)$")
 # Teleconnection driver names that are not simply upper-cased; the Niño
 # indices match the SST Index section.
 TELECON_MODE_NAMES = {"nino12": "Niño1+2", "nino3": "Niño3", "nino34": "Niño3.4", "nino4": "Niño4"}
@@ -313,6 +319,21 @@ def _infer_workflow_group(filename: str, metric: str, mode: str) -> str:
 
 
 NMME_COMPARISON_STEM = re.compile(r"_nmme\d{4}_\d{4}")
+# "<stem>_ref_<case tag>" scores a model against another model's hindcasts
+# instead of observations (workflows/leadtime_skill/model_reference.py).
+MODEL_REFERENCE_STEM = re.compile(r"_ref_([a-z0-9]+(?:_[a-z0-9]+)*)$")
+MODEL_REFERENCE_LABELS = {"jra55_fosirl": "E3SM", "jra55_bruteforce": "E3SM-BruteForce", "cesm-smyle": "CESM-SMYLE"}
+
+
+def _split_model_reference(rel_file: str) -> tuple[str, str | None]:
+    """Return (figure path without the model-reference suffix, reference label or None)."""
+    path = Path(rel_file)
+    match = MODEL_REFERENCE_STEM.search(path.stem.lower())
+    if not match:
+        return rel_file, None
+    tag = match.group(1)
+    base = path.with_name(path.stem[: match.start()] + path.suffix).as_posix()
+    return base, MODEL_REFERENCE_LABELS.get(tag, tag.upper())
 
 
 def _lead_rmse_button(stem: str) -> tuple[str, int] | None:
@@ -346,6 +367,10 @@ def _infer_shortname_and_type(
     rel_file: str, group: str, metric: str = "", mode: str = ""
 ) -> tuple[str, str]:
     """Infer clean entity shortname and diagnostic button type."""
+    base_file, reference = _split_model_reference(rel_file)
+    if reference:
+        shortname, btn_type = _infer_shortname_and_type(base_file, group, metric, mode)
+        return shortname, f"{btn_type} · vs {reference}"
     stem = Path(rel_file).stem
     stem_lower = stem.lower()
     file_lower = rel_file.lower()
@@ -358,7 +383,13 @@ def _infer_shortname_and_type(
 
     if group == "REGIONAL_SKILL":
         match = REGIONAL_STEM.search(stem_lower)
-        if match:
+        all_regions = REGIONAL_ALL_STEM.search(stem_lower)
+        if all_regions:
+            realm, field = all_regions.groups()
+            realm_label = {"atm": "Atmosphere", "land": "Land", "lnd": "Land", "ocn": "Ocean", "ice": "Sea Ice"}[realm]
+            shortname = f"{realm_label} · {field.upper()}"
+            btn_type = "All Regions"
+        elif match:
             prob, realm, field, region = match.groups()
             realm_label = {"atm": "Atmosphere", "land": "Land", "lnd": "Land", "ocn": "Ocean", "ice": "Sea Ice"}[realm]
             shortname = f"{realm_label} · {field.upper()}" + (" · Probabilistic" if prob else "")
@@ -465,6 +496,8 @@ def _infer_shortname_and_type(
             btn_type = "PC Time Series"
         elif nmme_comparison:
             btn_type = "Skill vs NMME"
+        elif "skill_station" in stem_lower:
+            btn_type = "Station Skill vs Lead"
         elif "skill" in stem_lower:
             btn_type = "Skill vs Lead"
         else:
@@ -592,12 +625,14 @@ def annotate_figure_entry(entry: dict) -> dict:
     entry["shortname"] = shortname
     entry["btn_type"] = btn_type
     button = None
+    base_name, reference = _split_model_reference(name)
     if entry["group"] == "LEAD_RMSE":
-        button = _lead_rmse_button(Path(name).stem)
+        button = _lead_rmse_button(Path(base_name).stem)
     elif entry["group"] == "LEAD_PROB":
-        button = _lead_prob_button(Path(name).stem)
+        button = _lead_prob_button(Path(base_name).stem)
     if button:
-        entry["btn_rank"] = button[1]
+        # Model-referenced variants sort right after their observation-referenced button.
+        entry["btn_rank"] = button[1] + (0.5 if reference else 0)
     else:
         entry.pop("btn_rank", None)
     return entry
