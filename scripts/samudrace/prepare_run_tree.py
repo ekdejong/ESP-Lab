@@ -53,6 +53,7 @@ def substitutions(args) -> list[tuple[str, str]]:
         (r"E3SMv3-Reanalysis", DISPLAY_NAME),
         (r"E3SM-(?:Reanalysis|BruteForce)", CASE_KEY),
         (r"(\\?[\"'])(?:Reanalysis|BruteForce)(\\?[\"'])", rf"\g<1>{CACHE_TAG}\g<2>"),
+        (r"(\\?[\"'])Reanalysis_init", rf"\g<1>{CACHE_TAG}_init"),
         (r"(_CONTROL\s*=\s*\\?[\"'])" + re.escape(CASE_KEY), r"\g<1>E3SM-FOSIRL"),
         # SamudrACE has May/Nov starts only (the Reanalysis case also has Feb/Aug).
         (r"(\\?\"" + re.escape(CASE_KEY) + r"\\?\":\s*)\{2: range\(1980, 2016, 5\), 5: None, 8: range\(1980, 2016, 5\), 11: None\}",
